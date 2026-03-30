@@ -1,17 +1,44 @@
 ﻿<template>
   <div class="app-shell">
     <aside class="left-nav" aria-label="侧边栏">
-      <div class="brand">Q</div>
-      <button class="nav-icon" title="新建">＋</button>
-      <button class="nav-icon" title="历史">◷</button>
-      <button class="nav-icon" title="报价">￥</button>
-      <button class="nav-icon" title="设置">⚙</button>
+      <button class="brand" type="button" title="回到报价" aria-label="回到报价" @click="openQuotePanel">Q</button>
+      <button
+        class="nav-icon"
+        :class="{ active: activeNav === 'new' }"
+        type="button"
+        title="新建报价会话"
+        aria-label="新建报价会话"
+        @click="startNewSession"
+      >＋</button>
+      <button
+        class="nav-icon"
+        :class="{ active: activeNav === 'history' }"
+        type="button"
+        title="查看历史输入"
+        aria-label="查看历史输入"
+        @click="showHistory"
+      >◷</button>
+      <button
+        class="nav-icon"
+        :class="{ active: activeNav === 'quote' }"
+        type="button"
+        title="查看报价草稿"
+        aria-label="查看报价草稿"
+        @click="openQuotePanel"
+      >￥</button>
+      <button
+        class="nav-icon"
+        :class="{ active: activeNav === 'settings' }"
+        type="button"
+        title="智能体设置"
+        aria-label="智能体设置"
+        @click="openAgentSettings"
+      >⚙</button>
     </aside>
 
     <main class="main-stage">
       <header class="topbar">
         <h1>AI 工程报价助手</h1>
-        <span class="status">{{ statusLabel }}</span>
       </header>
 
       <section ref="chatAreaRef" class="chat-area">
@@ -91,6 +118,20 @@
       <section class="composer-wrap">
         <form class="composer" @submit.prevent="handleSend">
           <input
+            ref="excelInputRef"
+            class="excel-input"
+            type="file"
+            accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            @change="handleExcelSelected"
+          />
+          <button
+            type="button"
+            class="excel-btn icon-btn"
+            title="添加Excel"
+            aria-label="添加Excel"
+            @click="triggerExcelPick"
+          >＋</button>
+          <input
             v-model="userInput"
             id="chatInput"
             name="chat_input"
@@ -100,26 +141,37 @@
           />
           <button type="submit" :disabled="isRequesting">{{ isRequesting ? '发送中...' : '发送' }}</button>
         </form>
+        <div v-if="selectedExcelName" class="excel-selected">已添加文件：{{ selectedExcelName }}</div>
       </section>
     </main>
 
-    <aside class="quote-panel">
+    <aside ref="quotePanelRef" class="quote-panel">
       <h2>报价草稿</h2>
       <div class="agent-config">
-        <h3>智能体配置</h3>
-        <label>
-          Token
-          <input id="agentToken" v-model.trim="agentConfig.token" name="agent_token" type="password" placeholder="粘贴 Bearer Token" />
-        </label>
-        <label>
-          Session ID
-          <input id="agentSessionId" v-model.trim="agentConfig.sessionId" name="agent_session_id" placeholder="例如 kHhPDdqYSlDoCG7pXApok" />
-        </label>
-        <label>
-          Project ID
-          <input id="agentProjectId" v-model.trim="agentConfig.projectId" name="agent_project_id" placeholder="例如 7615219568105046025" />
-        </label>
-        <button class="ghost save-btn" @click="saveAgentConfig">保存配置</button>
+        <button
+          class="agent-config-toggle"
+          type="button"
+          :aria-expanded="(!agentConfigCollapsed).toString()"
+          @click="agentConfigCollapsed = !agentConfigCollapsed"
+        >
+          <h3>智能体配置</h3>
+          <span class="toggle-arrow" :class="{ collapsed: agentConfigCollapsed }">▾</span>
+        </button>
+        <div v-show="!agentConfigCollapsed" class="agent-config-body">
+          <label>
+            Token
+            <input ref="agentTokenRef" id="agentToken" v-model.trim="agentConfig.token" name="agent_token" type="password" placeholder="粘贴 Bearer Token" />
+          </label>
+          <label>
+            Session ID
+            <input id="agentSessionId" v-model.trim="agentConfig.sessionId" name="agent_session_id" placeholder="例如 kHhPDdqYSlDoCG7pXApok" />
+          </label>
+          <label>
+            Project ID
+            <input id="agentProjectId" v-model.trim="agentConfig.projectId" name="agent_project_id" placeholder="例如 7615219568105046025" />
+          </label>
+          <button class="ghost save-btn" @click="saveAgentConfig">保存配置</button>
+        </div>
       </div>
       <div class="draft-meta">
         <div class="meta-line"><span>项目</span><strong>{{ draft.projectName || '未命名项目' }}</strong></div>
@@ -136,7 +188,16 @@
       </div>
 
       <div id="printArea" ref="printRef" class="quote-result">
-        <div class="print-title">{{ draft.projectName || '未命名项目' }} 报价单</div>
+        <div class="quote-result-head">
+          <div class="print-title">{{ draft.projectName || '未命名项目' }} 报价单</div>
+          <button
+            class="quote-fullscreen-btn icon-btn"
+            type="button"
+            title="全屏查看"
+            aria-label="全屏查看"
+            @click="openQuoteModal"
+          >⛶</button>
+        </div>
         <table class="print-table">
           <thead>
             <tr>
@@ -170,6 +231,48 @@
         <button @click="exportExcel">导出Excel</button>
         <button @click="exportPdf">导出PDF</button>
       </div>
+
+      <div v-if="isQuoteModalOpen" class="quote-modal-mask" @click.self="closeQuoteModal">
+        <section class="quote-modal" aria-label="全屏报价单">
+          <header class="quote-modal-head">
+            <h3>{{ draft.projectName || '未命名项目' }} 报价单</h3>
+            <div class="quote-modal-actions">
+              <button type="button" @click="exportExcel">下载Excel</button>
+              <button type="button" @click="exportPdfFromModal">下载PDF</button>
+              <button type="button" class="ghost" @click="closeQuoteModal">关闭</button>
+            </div>
+          </header>
+
+          <div id="printAreaModal" ref="printModalRef" class="quote-result quote-modal-result">
+            <table class="print-table">
+              <thead>
+                <tr>
+                  <th>材料</th>
+                  <th>规格</th>
+                  <th>数量</th>
+                  <th>单位</th>
+                  <th>单价(元)</th>
+                  <th>小计(元)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in draft.items" :key="`modal-print-${item.id}`">
+                  <td>{{ item.name }}</td>
+                  <td>{{ item.spec || '-' }}</td>
+                  <td>{{ item.quantity }}</td>
+                  <td>{{ item.unit }}</td>
+                  <td>{{ Number(item.unitPrice || 0).toFixed(2) }}</td>
+                  <td>{{ Number(lineSubtotal(item)).toFixed(2) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="line"><span>不含税合计</span><strong>{{ currency(quote.subtotal) }}</strong></div>
+            <div class="line"><span>税额</span><strong>{{ currency(quote.taxAmount) }}</strong></div>
+            <div class="line total"><span>含税总价</span><strong>{{ currency(quote.total) }}</strong></div>
+            <div class="line"><span>更新时间</span><strong>{{ quote.updatedAt }}</strong></div>
+          </div>
+        </section>
+      </div>
     </aside>
   </div>
 </template>
@@ -195,12 +298,22 @@ const materialPriceDB = [
 
 const messages = ref([])
 const userInput = ref('')
+const excelInputRef = ref(null)
+const selectedExcelName = ref('')
 const chatAreaRef = ref(null)
 const printRef = ref(null)
+const printModalRef = ref(null)
+const quotePanelRef = ref(null)
+const agentTokenRef = ref(null)
+const activeNav = ref('quote')
+const agentConfigCollapsed = ref(false)
+const isQuoteModalOpen = ref(false)
 const hasCalculated = ref(false)
 const isRequesting = ref(false)
 const STORAGE_KEY = 'coze_agent_config_v1'
+const HISTORY_KEY = 'quote_input_history_v1'
 const AGENT_API_ENDPOINT = '/api/stream_run'
+const historyInputs = ref([])
 
 const agentConfig = reactive({
   token: '',
@@ -212,13 +325,6 @@ const draft = reactive({
   projectName: '未命名项目',
   taxRate: 9,
   items: []
-})
-
-const statusLabel = computed(() => {
-  if (isRequesting.value) return 'AI处理中...'
-  if (!draft.items.length) return '待输入需求'
-  if (hasCalculated.value) return '已计算'
-  return '草稿中'
 })
 
 const quote = computed(() => {
@@ -348,6 +454,33 @@ function loadAgentConfig() {
   }
 }
 
+function loadInputHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) historyInputs.value = parsed
+  } catch {
+    historyInputs.value = []
+  }
+}
+
+function saveInputHistory() {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(historyInputs.value))
+}
+
+function pushHistory(text) {
+  const trimmed = String(text || '').trim()
+  if (!trimmed) return
+  historyInputs.value.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    text: trimmed,
+    time: formatTime()
+  })
+  historyInputs.value = historyInputs.value.slice(0, 12)
+  saveInputHistory()
+}
+
 function saveAgentConfig() {
   localStorage.setItem(
     STORAGE_KEY,
@@ -474,7 +607,9 @@ async function handleSend() {
   const text = userInput.value.trim()
   if (!text || isRequesting.value) return
 
+  activeNav.value = 'quote'
   addMessage('user', text)
+  pushHistory(text)
   userInput.value = ''
 
   const parsed = parseItemsFromInput(text)
@@ -506,6 +641,72 @@ async function handleSend() {
   } finally {
     isRequesting.value = false
   }
+}
+
+function startNewSession() {
+  activeNav.value = 'new'
+  userInput.value = ''
+  selectedExcelName.value = ''
+  draft.projectName = '未命名项目'
+  draft.taxRate = 9
+  draft.items.splice(0, draft.items.length)
+  messages.value = []
+  hasCalculated.value = false
+  addMessage('assistant', '已新建报价会话。可直接输入材料和数量开始。')
+}
+
+function showHistory() {
+  activeNav.value = 'history'
+  if (!historyInputs.value.length) {
+    addMessage('assistant', '暂无历史输入。你发送过需求后，这里会显示最近记录。')
+    return
+  }
+  const historyText = historyInputs.value
+    .slice(0, 6)
+    .map((item, idx) => `${idx + 1}. ${item.text}（${item.time}）`)
+    .join('\n')
+  addMessage('assistant', `最近输入记录：\n${historyText}`)
+}
+
+function openQuotePanel() {
+  activeNav.value = 'quote'
+  quotePanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+function openAgentSettings() {
+  activeNav.value = 'settings'
+  agentConfigCollapsed.value = false
+  nextTick(() => {
+    agentTokenRef.value?.focus()
+  })
+}
+
+function openQuoteModal() {
+  isQuoteModalOpen.value = true
+}
+
+function closeQuoteModal() {
+  isQuoteModalOpen.value = false
+}
+
+function triggerExcelPick() {
+  excelInputRef.value?.click()
+}
+
+function handleExcelSelected(event) {
+  const input = event.target
+  const file = input?.files?.[0]
+  if (!file) return
+
+  const isExcel = /\.(xlsx|xls|xlsm)$/i.test(file.name)
+  if (!isExcel) {
+    addMessage('assistant', '仅支持上传 Excel 文件（.xlsx / .xls / .xlsm）。')
+    input.value = ''
+    return
+  }
+
+  selectedExcelName.value = file.name
+  addMessage('assistant', `已添加 Excel 文件：${file.name}`)
 }
 
 function removeItem(id) {
@@ -571,15 +772,15 @@ function exportExcel() {
   addMessage('assistant', `Excel 已导出：${fileName}`)
 }
 
-async function exportPdf() {
+async function exportPdfByRef(targetRef) {
   if (!draft.items.length) {
     addMessage('assistant', '没有可导出的报价数据。')
     return
   }
 
-  if (!printRef.value) return
+  if (!targetRef?.value) return
 
-  const canvas = await html2canvas(printRef.value, {
+  const canvas = await html2canvas(targetRef.value, {
     scale: 2,
     useCORS: true,
     backgroundColor: '#ffffff'
@@ -596,6 +797,15 @@ async function exportPdf() {
   addMessage('assistant', `PDF 已导出：${fileName}`)
 }
 
+async function exportPdf() {
+  await exportPdfByRef(printRef)
+}
+
+async function exportPdfFromModal() {
+  await exportPdfByRef(printModalRef)
+}
+
 loadAgentConfig()
+loadInputHistory()
 addMessage('assistant', '请输入工程材料和数量。我会调用智能体对话，并同步生成可编辑报价草稿。')
 </script>
