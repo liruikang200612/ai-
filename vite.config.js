@@ -9,6 +9,11 @@ export default defineConfig({
         target: 'https://3xvzk4vwdh.coze.site',
         changeOrigin: true,
         rewrite: () => '/stream_run'
+      },
+      '/api/files/upload': {
+        target: 'https://3xvzk4vwdh.coze.site',
+        changeOrigin: true,
+        rewrite: () => '/files/upload'
       }
     }
   }
